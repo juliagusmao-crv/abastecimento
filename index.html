@@ -405,8 +405,8 @@ img{max-width:100%}
       </section>
     </div>
     <section class="panel" id="painel-rel">
-      <div class="panel-head"><h2>Atualizar frentes pelos relatórios de disponibilidade</h2><span class="hint">PDF de colhedoras e/ou de transbordos</span></div>
-      <p class="hint">Escolha os PDFs (pode escolher os dois de uma vez). O site compara com as frentes cadastradas e mostra o que vai mudar. <b>Nada é alterado antes de você conferir e clicar em Aplicar.</b></p>
+      <div class="panel-head"><h2>Atualizar frentes pelos relatórios de disponibilidade</h2><span class="hint">PDF de colhedoras, transbordos e/ou preparo de solo</span></div>
+      <p class="hint">Escolha os PDFs (pode escolher todos de uma vez). O site compara com as frentes cadastradas e mostra o que vai mudar. <b>Nada é alterado antes de você conferir e clicar em Aplicar.</b></p>
       <div class="lote-foot"><input type="file" id="rel-arq" accept=".pdf,application/pdf" multiple style="width:auto"><button class="btn-primary" id="btn-rel-ler" type="button">Ler relatórios</button></div>
       <p class="msg" id="msg-rel" role="status"></p>
       <div id="rel-prev" hidden></div>
@@ -1130,12 +1130,14 @@ img{max-width:100%}
       grupos.forEach(g=>linhas.push(g.its.sort((a,b)=>a.x-b.x).map(i=>i.s).join(' ').replace(/\s+/g,' ').trim())); }
     return linhas;
   }
-  const normModelo = m => String(m||'').trim().replace(/^TRATOR\s+(JOHN DEERE\s+)?/i,'').replace(/^(CH)\s+(\d)/i,'$1$2');
+  const normModelo = m => String(m||'').trim().replace(/\s+(-|\u2013|\d{4,6})$/,'').replace(/^TRATOR\s+(JOHN DEERE\s+)?/i,'').replace(/^(CH)\s+(\d)/i,'$1$2');
   // Lê o relatório: tipo (pelo título), data e, para cada seção (F-1, F-2...), as frotas com modelo e código da fazenda.
   function interpretarRelatorio(linhas, nomeArq){
     const U=linhas.map(l=>semAcento(l).toUpperCase());
     const tudo=U.slice(0,8).join(' ')+' '+semAcento(nomeArq||'').toUpperCase();
-    const tipo=/COLHEDORA/.test(tudo)?'Colhedora':/TRANSBORDO|TRATOR/.test(tudo)?'Trator':null;
+    // tipo = tipo das frotas novas; kind = qual relatório (o preparo de solo também é trator, mas fica na frente própria)
+    const kind=/PREPARO/.test(tudo)?'preparo':/COLHEDORA/.test(tudo)?'colhedoras':/TRANSBORDO|TRATOR/.test(tudo)?'transbordos':null;
+    const tipo=kind==='colhedoras'?'Colhedora':kind?'Trator':null;
     const dm=linhas.join(' ').match(/(\d{2}\/\d{2}\/\d{4})\s+(\d{2}:\d{2})/);
     const secoes=[]; let sec=null;
     U.forEach((L,i)=>{ let m;
@@ -1149,18 +1151,20 @@ img{max-width:100%}
       if(sec&&(m=L.match(/^(\d{4,6})\s+(.+?)\s+(\S+)\s+(?:(?:OK|X|P|-|\u2013)\s+){4}(?:OK|X|P|-|\u2013)(?:\s|$)/)))
         sec.frotas.push({codigo:m[1],modelo:normModelo(m[2]),codFaz:/^\d{3,5}$/.test(m[3])?m[3]:'',manut:ehCodManut(m[3])});
     });
-    return {tipo, data:dm?dm[1]+' '+dm[2]:'', secoes, arquivo:nomeArq||''};
+    return {tipo, kind, data:dm?dm[1]+' '+dm[2]:'', secoes, arquivo:nomeArq||''};
   }
   const REL={relatorios:[],mapa:{},desmarcados:new Set(),secoes:[]};
   // Código 9998 no relatório = frota na base (usina), em qualquer seção.
   const COD_BASE=['9998'];
   // Código MAQNEL (Maqnelson, oficina externa) = manutenção: fora dos relatórios, como a base.
   const ehCodManut = c => /MAQNEL/.test(String(c||''));
+  const ehFrentePreparo = f => !!f && /PREPARO/.test(semAcentoTxt(f.nome||'').toUpperCase());
   const maisComum = arr => { const c={}; arr.filter(Boolean).forEach(x=>c[x]=(c[x]||0)+1); return Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||''; };
   function mapaPadrao(sec){
     const fr=S.frentesTodas||[], ativas=S.frentes||[];
     const salvo=fr.find(f=>f.codRelatorio===sec.cod); if(salvo) return ehFrenteBase(salvo)?'__base':salvo.id;
     if(/^(BASE|USINA)/.test(sec.cod)) return '__base';
+    if(sec.kind==='preparo'){ const pp=ativas.filter(ehFrentePreparo); return pp.length?pp[0].id:'__novaprep'; }
     const m=sec.cod.match(/^F-(\d+)$/);
     if(m){ const porNome=ativas.filter(f=>{ const n=semAcentoTxt(f.nome).toUpperCase().replace(/\s+/g,' ').trim(); return n==='FRENTE '+m[1]||n==='FRENTE 0'+m[1]||new RegExp('^F\\s*-?\\s*0?'+m[1]+'\\b').test(n); });
       if(porNome.length===1) return porNome[0].id; }
@@ -1168,12 +1172,12 @@ img{max-width:100%}
     return '';
   }
   function relSecoes(){ // junta as seções de todos os relatórios pelo código (F-6 de colhedoras + F-6 de transbordos)
-    const m={}; REL.relatorios.forEach(r=>r.secoes.forEach(s=>{ const x=m[s.cod]||(m[s.cod]={cod:s.cod,nomes:[],todas:[]}); if(s.nome&&!x.nomes.includes(s.nome)) x.nomes.push(s.nome); s.frotas.forEach(f=>x.todas.push({...f,tipo:r.tipo})); }));
+    const m={}; REL.relatorios.forEach(r=>r.secoes.forEach(s=>{ const x=m[s.cod]||(m[s.cod]={cod:s.cod,kind:r.kind,nomes:[],todas:[]}); if(s.nome&&!x.nomes.includes(s.nome)) x.nomes.push(s.nome); s.frotas.forEach(f=>x.todas.push({...f,tipo:r.tipo,kind:r.kind})); }));
     return Object.values(m).sort((a,b)=>a.cod.localeCompare(b.cod,'pt-BR',{numeric:true}));
   }
   function relCalcular(){
-    const acoes=[], iguais=[], avisos=[], vistos=new Set(), tipos=new Set(REL.relatorios.map(r=>r.tipo).filter(Boolean));
-    const todas=S.frotasTodas||[], fN=id=>id==='__base'?'Base (usina)':id==='__manut'?'Manutenção (oficina externa)':((S.frentesTodas||[]).find(f=>f.id===id)||{}).nome||'–';
+    const acoes=[], iguais=[], avisos=[], vistos=new Set(), kinds=new Set(REL.relatorios.map(r=>r.kind).filter(Boolean));
+    const todas=S.frotasTodas||[], fN=id=>id==='__base'?'Base (usina)':id==='__manut'?'Manutenção (oficina externa)':id==='__novaprep'?'Preparo de Solo (frente nova)':((S.frentesTodas||[]).find(f=>f.id===id)||{}).nome||'–';
     const ondeEsta=v=>v.retirada?'Retirada':v.manutencao&&v.base?'Manutenção (oficina externa)':naBaseFrota(v)?'Base (usina)':fN(v.frenteId);
     const porCod={}, rep=[];
     REL.secoes.forEach(sec=>sec.todas.forEach(fr=>{ if(porCod[fr.codigo]&&porCod[fr.codigo].sec!==sec.cod) rep.push(fr.codigo); porCod[fr.codigo]={...fr,sec:sec.cod}; }));
@@ -1182,8 +1186,8 @@ img{max-width:100%}
       const v=todas.find(x=>String(x.codigo)===fr.codigo&&!x.retirada)||todas.find(x=>String(x.codigo)===fr.codigo);
       if(v) vistos.add(v.id);
       if(!dest||dest==='__ign') return;
-      if(!v){ if(!dest.startsWith('__')) acoes.push({k:'nova',chave:'n:'+fr.codigo,codigo:fr.codigo,tipo:fr.tipo||'Trator',modelo:fr.modelo,para:dest,txt:`<b>${esc(fr.codigo)}</b> · ${esc(fr.tipo||'Trator')} ${esc(fr.modelo)}`,de:'não cadastrada',paraTxt:fN(dest)}); return; }
-      if(fr.tipo&&v.tipo!==fr.tipo) avisos.push(`${v.codigo} está cadastrada como ${v.tipo}, mas veio no relatório de ${fr.tipo==='Colhedora'?'colhedoras':'transbordos'}.`);
+      if(!v){ if(!dest.startsWith('__')||dest==='__novaprep') acoes.push({k:'nova',chave:'n:'+fr.codigo,codigo:fr.codigo,tipo:fr.tipo||'Trator',modelo:fr.modelo,para:dest,txt:`<b>${esc(fr.codigo)}</b> · ${esc(fr.tipo||'Trator')} ${esc(fr.modelo)}`,de:'não cadastrada',paraTxt:fN(dest)}); return; }
+      if(fr.tipo&&v.tipo!==fr.tipo) avisos.push(`${v.codigo} está cadastrada como ${v.tipo}, mas veio no relatório de ${fr.kind==='preparo'?'preparo de solo':fr.tipo==='Colhedora'?'colhedoras':'transbordos'}.`);
       const base={chave:'v:'+v.id,v,txt:`<b>${esc(v.codigo)}</b> · ${esc(v.tipo)} ${esc(v.modelo||'')}`+(fr.manut?' <span class="chip nenv">MAQNEL no relatório</span>':naBaseRel?' <span class="chip nenv">código 9998 no relatório</span>':''),de:ondeEsta(v),paraTxt:fN(dest),para:dest};
       if(v.retirada){ acoes.push({...base,k:'reativar'}); return; }
       if(dest==='__manut'){ if(v.base&&v.manutencao) iguais.push(base); else acoes.push({...base,k:'manut'}); return; }
@@ -1192,10 +1196,11 @@ img{max-width:100%}
       if(v.frenteId!==dest) acoes.push({...base,k:'mover'}); else iguais.push(base);
     });
     // estavam numa frente e não vieram no relatório do seu tipo: vão para a base
-    (S.frotas||[]).filter(v=>tipos.has(v.tipo)&&!vistos.has(v.id)).forEach(v=>acoes.push({k:'base',sumiu:true,chave:'v:'+v.id,v,txt:`<b>${esc(v.codigo)}</b> · ${esc(v.tipo)} ${esc(v.modelo||'')}`,de:ondeEsta(v),paraTxt:'Base (usina)',para:'__base'}));
+    const kindDe=v=>ehFrentePreparo((S.frentes||[]).find(f=>f.id===v.frenteId))?'preparo':v.tipo==='Colhedora'?'colhedoras':'transbordos';
+    (S.frotas||[]).filter(v=>kinds.has(kindDe(v))&&!vistos.has(v.id)).forEach(v=>acoes.push({k:'base',sumiu:true,chave:'v:'+v.id,v,txt:`<b>${esc(v.codigo)}</b> · ${esc(v.tipo)} ${esc(v.modelo||'')}`,de:ondeEsta(v),paraTxt:'Base (usina)',para:'__base'}));
     // fazenda: código mais comum das frotas da seção
-    const fazPorFrente={}; REL.secoes.forEach(sec=>{ const dest=REL.mapa[sec.cod]; if(!dest||dest.startsWith('__')) return; (fazPorFrente[dest]=fazPorFrente[dest]||[]).push(...sec.todas.map(x=>x.codFaz).filter(c=>!COD_BASE.includes(c))); });
-    Object.entries(fazPorFrente).forEach(([fid,arr])=>{ const faz=maisComum(arr), f=(S.frentes||[]).find(x=>x.id===fid); if(f&&faz&&String(f.fazenda||'').trim()!==faz) acoes.push({k:'fazenda',chave:'z:'+fid,fid,faz,txt:`<b>${esc(f.nome)}</b>`,de:'Fazenda '+(f.fazenda||'não informada'),paraTxt:'Fazenda '+faz}); });
+    const fazPorFrente={}; REL.secoes.forEach(sec=>{ const dest=REL.mapa[sec.cod]; if(!dest||(dest.startsWith('__')&&dest!=='__novaprep')) return; (fazPorFrente[dest]=fazPorFrente[dest]||[]).push(...sec.todas.map(x=>x.codFaz).filter(c=>!COD_BASE.includes(c))); });
+    Object.entries(fazPorFrente).forEach(([fid,arr])=>{ const faz=maisComum(arr), f=fid==='__novaprep'?{nome:'Preparo de Solo (frente nova)',fazenda:''}:(S.frentes||[]).find(x=>x.id===fid); if(f&&faz&&String(f.fazenda||'').trim()!==faz) acoes.push({k:'fazenda',chave:'z:'+fid,fid,faz,txt:`<b>${esc(f.nome)}</b>`,de:'Fazenda '+(f.fazenda||'não informada'),paraTxt:'Fazenda '+faz}); });
     return {acoes,iguais,avisos};
   }
   const REL_ROT={manut:'Vai para manutenção (oficina externa)',mover:'Mudou de frente',sairBase:'Voltou da base / manutenção',reativar:'Volta a ser ativa',nova:'Frota nova (cadastrar)',base:'Vai para a base / manutenção',fazenda:'Fazenda da frente'};
@@ -1203,10 +1208,10 @@ img{max-width:100%}
     const box=$('#rel-prev'); if(!REL.relatorios.length){ box.hidden=true; box.innerHTML=''; return; }
     const frentesOpt=[...(S.frentes||[])].sort(byNome);
     const r=relCalcular(); REL.ultimo=r;
-    const cab=REL.relatorios.map(x=>`<li><b>${x.tipo==='Colhedora'?'Colhedoras':x.tipo==='Trator'?'Transbordos':'Tipo não identificado'}</b>${x.data?' · '+esc(x.data):''} · ${x.secoes.reduce((a,s)=>a+s.frotas.length,0)} frotas em ${x.secoes.length} seções <span class="hint" style="display:inline">(${esc(x.arquivo)})</span></li>`).join('');
+    const cab=REL.relatorios.map(x=>`<li><b>${x.kind==='preparo'?'Preparo de solo':x.kind==='colhedoras'?'Colhedoras':x.kind==='transbordos'?'Transbordos':'Tipo não identificado'}</b>${x.data?' · '+esc(x.data):''} · ${x.secoes.reduce((a,s)=>a+s.frotas.length,0)} frotas em ${x.secoes.length} seções <span class="hint" style="display:inline">(${esc(x.arquivo)})</span></li>`).join('');
     const faltaMapa=REL.secoes.filter(s=>!REL.mapa[s.cod]);
     const mapaHtml=`<div class="table-wrap boxed"><table><thead><tr><th>No relatório</th><th>Frotas</th><th>Frente no site</th></tr></thead><tbody>${REL.secoes.map(s=>`<tr><td><b>${esc(s.cod)}</b> ${esc(s.nomes.join(' / '))}</td><td>${s.todas.length}</td>
-      <td><select data-relmapa="${esc(s.cod)}"><option value="">— escolha —</option>${frentesOpt.map(f=>`<option value="${esc(f.id)}"${REL.mapa[s.cod]===f.id?' selected':''}>${esc(f.nome)}${f.fazenda?' · Faz. '+esc(f.fazenda):''}</option>`).join('')}<option value="__base"${REL.mapa[s.cod]==='__base'?' selected':''}>Base (usina)</option><option value="__ign"${REL.mapa[s.cod]==='__ign'?' selected':''}>Ignorar esta seção</option></select></td></tr>`).join('')}</tbody></table></div>`;
+      <td><select data-relmapa="${esc(s.cod)}"><option value="">— escolha —</option>${frentesOpt.map(f=>`<option value="${esc(f.id)}"${REL.mapa[s.cod]===f.id?' selected':''}>${esc(f.nome)}${f.fazenda?' · Faz. '+esc(f.fazenda):''}</option>`).join('')}${s.kind==='preparo'&&!(S.frentes||[]).some(ehFrentePreparo)?`<option value="__novaprep"${REL.mapa[s.cod]==='__novaprep'?' selected':''}>Criar frente Preparo de Solo</option>`:''}<option value="__base"${REL.mapa[s.cod]==='__base'?' selected':''}>Base (usina)</option><option value="__ign"${REL.mapa[s.cod]==='__ign'?' selected':''}>Ignorar esta seção</option></select></td></tr>`).join('')}</tbody></table></div>`;
     const grupos=['mover','sairBase','reativar','nova','base','fazenda'].map(k=>({k,it:r.acoes.filter(a=>a.k===k||(k==='base'&&a.k==='manut'))})).filter(g=>g.it.length);
     const marcadas=r.acoes.filter(a=>!REL.desmarcados.has(a.chave)).length;
     const lista=grupos.map(g=>`<h3>${REL_ROT[g.k]} (${g.it.length})</h3><div class="table-wrap boxed"><table class="rel-acoes"><thead><tr><th></th><th>${g.k==='fazenda'?'Frente':'Frota'}</th><th>Hoje no site</th><th>Vai ficar</th></tr></thead><tbody>${g.it.map(a=>`<tr><td><input type="checkbox" data-relchk="${esc(a.chave)}"${REL.desmarcados.has(a.chave)?'':' checked'} aria-label="Aplicar"></td><td>${a.txt}${a.sumiu?' <span class="chip nenv">não veio no relatório</span>':''}</td><td>${esc(a.de)}</td><td><b>${esc(a.paraTxt)}</b></td></tr>`).join('')}</tbody></table></div>`).join('');
@@ -1220,6 +1225,13 @@ img{max-width:100%}
       <div class="rel-foot">${r.acoes.length?`<button class="btn-primary" id="btn-rel-aplicar" type="button"${marcadas?'':' disabled'}>Aplicar ${marcadas} alteração(ões)</button>`:''}<button class="btn-ghost" id="btn-rel-cancelar" type="button">Cancelar</button><span class="msg" id="msg-rel-apl" role="status"></span></div>`;
   }
   async function relAplicar(){
+    if(Object.values(REL.mapa).includes('__novaprep')){
+      const fazP=maisComum(REL.secoes.filter(x=>REL.mapa[x.cod]==='__novaprep').flatMap(x=>x.todas.map(y=>y.codFaz)).filter(c=>!COD_BASE.includes(c)));
+      const nf=await mudar('salvar','frentes',{nome:'Preparo de Solo',fazenda:fazP||'',responsavel:''});
+      for(let i=0;i<50&&!(S.frentes||[]).some(f=>f.id===nf.id);i++) await new Promise(r=>setTimeout(r,100));
+      Object.keys(REL.mapa).forEach(k=>{ if(REL.mapa[k]==='__novaprep') REL.mapa[k]=nf.id; });
+      [...REL.desmarcados].forEach(c=>{ if(c==='z:__novaprep') REL.desmarcados.add('z:'+nf.id); });
+    }
     const r=relCalcular(), sel=r.acoes.filter(a=>!REL.desmarcados.has(a.chave)); let ok=0; const falhas=[];
     for(const a of sel){ try{
       if(a.k==='nova') await salvarFrota({codigo:a.codigo,tipo:a.tipo,modelo:a.modelo,frenteId:a.para});
@@ -1633,7 +1645,7 @@ img{max-width:100%}
     const L=[`*⛽ ABASTECIMENTO · ${f.nome.toUpperCase()}*`];
     L.push('Data e hora: ','Responsável: ','');
     if(col.length){ L.push('*COLHEDORAS* (% e horímetro)'); col.forEach(v=>L.push(`${v.codigo} - % - HOR: `)); L.push(''); }
-    if(tra.length){ L.push('*TRANSBORDOS* (só %)'); tra.forEach(v=>L.push(`${v.codigo} - %`)); L.push(''); }
+    if(tra.length){ L.push(ehFrentePreparo(f)?'*PREPARO DE SOLO* (só %)':'*TRANSBORDOS* (só %)'); tra.forEach(v=>L.push(`${v.codigo} - %`)); L.push(''); }
     L.push('_Preencha o número antes do %. No horímetro, use vírgula só antes da casa decimal. Se não tiver a informação, deixe em branco._');
     return L.join('\n');
   }
@@ -1781,12 +1793,12 @@ img{max-width:100%}
     else if(t.id==='btn-esqueci'){ const m=$('#msg-g'), em=$('#g-email').value.trim(); if(!em){ m.className='msg err'; m.textContent='Digite seu e-mail no campo acima e clique de novo em "Esqueci minha senha".'; return; }
       try{ await auth.sendPasswordResetEmail(em); m.className='msg'; m.textContent='Se esse e-mail estiver cadastrado, você vai receber um link para criar uma senha nova. Confira também o spam.'; }catch(err){ m.className='msg err'; m.textContent=erroTxt(err); } }
     else if(t.id==='btn-rel-ler'){ const m=$('#msg-rel'), fs=[...($('#rel-arq').files||[])]; m.className='msg';
-      if(!fs.length){ m.className='msg err'; m.textContent='Escolha o PDF de colhedoras e/ou o de transbordos.'; return; }
+      if(!fs.length){ m.className='msg err'; m.textContent='Escolha o PDF de colhedoras, de transbordos e/ou de preparo de solo.'; return; }
       t.disabled=true; m.textContent='Lendo…';
       try{ const rels=[]; for(const f of fs){ const r=interpretarRelatorio(await pdfEmLinhas(f),f.name);
           if(!r.secoes.some(s=>s.frotas.length)) throw new Error(`Não encontrei frotas em ${f.name}. É o relatório de disponibilidade?`);
-          if(!r.tipo) throw new Error(`Não identifiquei se ${f.name} é de colhedoras ou de transbordos.`); rels.push(r); }
-        if(new Set(rels.map(r=>r.tipo)).size<rels.length) throw new Error('Escolha no máximo um PDF de colhedoras e um de transbordos.');
+          if(!r.tipo) throw new Error(`Não identifiquei se ${f.name} é de colhedoras, transbordos ou preparo de solo.`); rels.push(r); }
+        if(new Set(rels.map(r=>r.kind)).size<rels.length) throw new Error('Escolha no máximo um PDF de cada: colhedoras, transbordos e preparo de solo.');
         REL.relatorios=rels; REL.desmarcados=new Set(); REL.secoes=relSecoes(); REL.mapa={}; REL.secoes.forEach(s=>REL.mapa[s.cod]=mapaPadrao(s));
         m.textContent=''; relRender(); $('#rel-prev').scrollIntoView({behavior:'smooth',block:'start'}); }
       catch(err){ m.className='msg err'; m.textContent=erroTxt(err); } t.disabled=false; }
